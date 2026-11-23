@@ -17,10 +17,32 @@
 #include "console.h"
 #include "uart_sync.h"
 #include "uart_tx.h"
+#include "heartbeat.h"
 /* --- 1行入力バッファ --- */
 #define CONSOLE_LINE_BUF_SIZE  128  //!< コンソールラインバッファサイズ
 static char console_line_buf[CONSOLE_LINE_BUF_SIZE]; //!< コンソールラインバッファ
 static UW console_line_pos = 0; //!< バッファ格納位置
+
+#define HEARTBEAT_CHAR (0x02U)
+
+/**
+ * @brief 入力行がHeartbeatコマンドか判定する。
+ *
+ * @param[in] line NULL終端された入力文字列。
+ *
+ * @retval TRUE  Heartbeatコマンドである。
+ * @retval FALSE Heartbeatコマンドではない。
+ *
+ * @note
+ * 今回は引数なしの "hb" のみをHeartbeatとして扱う。
+ */
+static BOOL console_is_heartbeat(const char *line)
+{
+    return (line[0] == 'h' &&
+            line[1] == 'b' &&
+            line[2] == '\0') ? TRUE : FALSE;
+}
+
 /* --- static function --- */
 /**
  * @brief コンソールの1行入力状態を初期化する。
@@ -67,6 +89,11 @@ void console_init(void){
  * NULL終端文字を除いて最大127文字である。
  */
 void console_input_char(UB ch){
+    /* HeartBeat専用制御バイト */
+    if(ch == HEARTBEAT_CHAR){
+        heartbeat_received();
+        return;
+    }
     /* CR または lF をコマンド終端として処理する */
     if(ch == '\r'|| ch == '\n'){
         /* CRLF の2文字目などによる空行は無視 */
