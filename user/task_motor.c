@@ -11,6 +11,7 @@
 #include "motor.h"
 #include "task_motor.h"
 #include "uart_tx.h"
+#include "heartbeat.h"
 
 #define MOTOR_PERIOD_MS         50U
 #define AVOID_STOP_TICKS       2U   /* 100 ms */
@@ -278,7 +279,14 @@ void task_motor(INT stacd, void *exinf)
             UINT intsts;
             const char *message;
             DI(intsts);
-            if(drive_expired != FALSE){
+            if(heartbeat_is_connected() == FALSE){
+                /*
+                * 通信が正常でない場合は、
+                * 周期タスクからもモータ停止を強制する。
+                */
+                task_motor_stop_drive();
+                message = NULL;
+            }else if(drive_expired != FALSE){
                 task_motor_set_drive(FALSE, 0);
                 motor_drive_stop();
                 message = "drive: timed run decelerating\r\n";

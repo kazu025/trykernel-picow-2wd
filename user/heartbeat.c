@@ -10,6 +10,7 @@
 #include <trykernel.h>
 #include "heartbeat.h"
 #include "uart_tx.h"
+#include "task_motor.h"
 
 #define HEARTBEAT_PERIOD_MS   50U
 #define HEARTBEAT_TIMEOUT_MS  500U
@@ -168,6 +169,10 @@ void task_heartbeat(INT stacd, void *exinf)
             EI(intsts);
 
             if(timeout == TRUE){
+                /* 通信断を検出したため、走行状態を解除して両輪を停止する */
+                task_motor_stop_drive();
+
+                /* 通信タイムアウトをUARTへ通知する */
                 uart_tx_send("heartbeat: timeout\r\n");
             }
         }

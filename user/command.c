@@ -21,6 +21,7 @@
 #include "task_motor.h"
 #include "vl53l1x.h"
 #include "mpu6050.h"
+#include "heartbeat.h"
 
 #define CMD_MAX_ARGS       16
 #define CMD_OUTPUT_BUF_SIZE 128U
@@ -292,6 +293,7 @@ static void cmd_motor(int argc, char *argv[])
     BOOL is_left;
     BOOL forward;
     UB duty;
+    UINT intsts;
 
     if(argc == 2 && str_eq(argv[1], "stop") == TRUE){
         task_motor_stop_drive();
@@ -305,6 +307,19 @@ static void cmd_motor(int argc, char *argv[])
         uart_tx_printf("motor: %s stopped\r\n", argv[1]);
         return;
     }
+
+    /*
+     * Heartbeat未接続またはタイムアウト中は、
+     * モータの新規駆動指令を禁止する。
+     *
+     * 停止指令は上記で処理済みなので、
+     * Heartbeat状態に関係なく実行できる。
+     */
+    if(heartbeat_is_connected() == FALSE){
+        uart_tx_send("motor: heartbeat disconnected\r\n");
+        return;
+    }
+
     if(argc != 4) goto usage;
     if(str_eq(argv[1], "left") == TRUE) is_left = TRUE;
     else if(str_eq(argv[1], "right") == TRUE) is_left = FALSE;
@@ -320,8 +335,23 @@ static void cmd_motor(int argc, char *argv[])
         uart_tx_send("motor: obstacle too close or distance unavailable\r\n");
         return;
     }
-    if(is_left == TRUE) motor_left_set(forward, duty);
-    else motor_right_set(forward, duty);
+
+    DI(intsts);
+
+    if(heartbeat_is_connected() == FALSE){
+        EI(intsts);
+        uart_tx_send("motor: heartbeat disconnected\r\n");
+        return;
+    }
+
+    if(is_left == TRUE){
+        motor_left_set(forward, duty);
+    } else {
+        motor_right_set(forward, duty);
+    }
+
+    EI(intsts);
+
     uart_tx_printf("motor: %s %s %u%%\r\n", argv[1], argv[2], (UINT)duty);
     return;
 
@@ -348,6 +378,16 @@ static void cmd_drive(int argc, char *argv[])
         uart_tx_send("drive: stopped\r\n");
         return;
     }
+    /*
+     * Heartbeat未接続またはタイムアウト中は
+     * 新しい走行指令を禁止する。
+     *
+     * 停止コマンドはHeartbeat状態にかかわらず受け付ける。
+     */
+    if(heartbeat_is_connected() == FALSE){
+        uart_tx_send("drive: heartbeat disconnected\r\n");
+        return;
+    }
     if((argc != 3 && argc != 4) || parse_u8(argv[2], &duty) == FALSE || duty > 100U){
         uart_tx_send("usage: drive forward|reverse|left|right <0-100> [ms], or stop\r\n");
         return;
@@ -370,6 +410,15 @@ static void cmd_drive(int argc, char *argv[])
         return;
     }
     DI(intsts);
+    /*
+     * モータ操作直前にHeartbeat状態を再確認する。
+     * 停止処理との競合による再始動を防ぐ。
+     */
+    if(heartbeat_is_connected() == FALSE){
+        EI(intsts);
+        uart_tx_send("drive: heartbeat disconnected\r\n");
+        return;
+    }
     task_motor_stop_drive();
     drive(duty);
     task_motor_set_drive(drive == motor_drive_forward && duty != 0U, duration);

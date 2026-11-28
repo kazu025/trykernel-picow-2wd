@@ -7,3 +7,4 @@ typedef enum {
 void heartbeat_received(void);
 ER heartbeat_init(void);
 void task_heartbeat(INT stacd, void *exinf);
+BOOL heartbeat_is_connected(void);
