@@ -1,4 +1,8 @@
 
+#
+# 5秒ごとに、heartbeat信号を送る・停止するを
+# 繰り返す。
+#
 import time
 import serial
 

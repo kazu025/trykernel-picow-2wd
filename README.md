@@ -7,7 +7,7 @@ TryKernelに追加してきた同期・通信・周期イベントなどの機�
 
 ## 元のプロジェクトと今回の構成
 
-本プロジェクトは、[TryKernel RP2040 2WD](https://github.com/kazu025/trykernel-rp2040-2wd)のPico W向け派生版です。UARTによるHeartbeat通信監視を追加しました。Wi-Fi操作と、通信断時のモータ安全停止は今後実装する予定です。
+本プロジェクトは、TryKernel RP2040 2WDのPico W向け派生版です。UARTによるHeartbeat通信監視と、通信タイムアウト時のモータ停止制御を追加しました。UARTによる走行指令の許可・拒否およびモータ内部状態の停止維持は実機確認済みです。Wi-Fi操作とHeartbeat停止時の実モータ動作検証は今後の課題です。
 
 元の2WD版は、[TryKernel RP2040 Console](https://github.com/kazu025/trykernel-rp2040-console)を元にしています。
 元のプロジェクトでは、RTOS機能の拡張に加え、温度センサー、MPU6050、電力モニター、LCD、SPI Flashなどを使った実験を行っていました。
@@ -54,6 +54,10 @@ Heartbeat監視には50ms周期のイベントハンドラとセマフォを使�
 - 50ms周期の通信監視と約500msのタイムアウト検出
 - Heartbeat受信停止・再開に応じた通信状態の更新
 - PythonによるHeartbeatの周期送信・停止・再開テスト
+- Heartbeat未接続・タイムアウト時の走行指令拒否
+- Heartbeatタイムアウト時のモータ制御状態リセット
+- Heartbeat再開後の自動再始動防止
+- `status` コマンドによる左右モータの現在値・目標値の表示
 
 ホビー用5Vモーターでの単体確認後、車体のモーターに接続し、左右とも`forward`指定で車体が前進することを実機確認しました。未使用コマンドとビルド対象の整理後も動作確認済みです。
 
@@ -197,7 +201,7 @@ s
 | `v 30` | 短縮走行用のPWMデューティ比を設定（0〜100） |
 | `f` / `b` / `r` / `l` | 設定済みデューティ比で前進・後退・右旋回・左旋回 |
 | `s` | 両輪を即時停止し、回避動作を解除 |
-| `status` | LEDモード、UARTオーバーフローや割り込み回数など |
+| `status` | LED、UART統計、左右モータの現在・目標デューティ比を表示 |
 | `echo hello` | 引数を表示 |
 | `print` | 出力テスト |
 | `led on` / `led off` / `led blink` | 外付けLED操作 |
@@ -208,7 +212,7 @@ s
 | `drive forward 50` | 両輪を前進 |
 | `drive reverse 50` | 両輪を後退 |
 | `drive left 40` / `drive right 40` | 左右へ旋回 |
-| `drive stop` | 両輪を段階的に減速して停止 |
+| `drive stop` | 両輪の走行・回避状態を解除して即時停止 |
 | `drive forward 30 500` | デューティ30へ加速し、500ms後に減速開始 |
 | `i2cscan` | I2Cデバイスのアドレス検索 |
 | `distance` | 有効な最新距離と直近5回の移動平均、または診断情報を表示 |
@@ -220,7 +224,7 @@ s
 
 `drive`の指令では50msごとにPWMデューティを5ポイントずつ変更します。0から20へ約200ms、20から0へ約200msが目安です。逆転時は0まで減速してから逆方向へ加速します。
 
-走行時間をミリ秒で指定すると、指令から指定時間後に減速を開始します。加速時間も指定時間に含み、完全停止までには減速時間が加わります。指定できる時間は0〜60000msです。`drive stop`は減速停止、`motor stop`は即時停止です。片輪を操作する`motor`指令は従来どおり即時にPWMを変更します。障害物検知・測距失敗による停止は加減速処理をキャンセルして即時にPWMを0へ設定します。
+走行時間をミリ秒で指定すると、指令から指定時間後に減速を開始します。加速時間も指定時間に含み、完全停止までには減速時間が加わります。指定できる時間は0〜60000msです。`drive stop`と`motor stop`は、両輪のPWMデューティ比を即時に0へ設定します。片輪を操作する`motor`指令は従来どおり即時にPWMを変更します。障害物検知・測距失敗による停止は加減速処理をキャンセルして即時にPWMを0へ設定します。
 時間指定中はUART受信タスクが待機するため、別のコマンドによる途中停止はできません。距離による自動停止は動作します。短い時間から試し、緊急停止が必要な場合は電源を切れる状態で確認してください。
 
 障害物センサーによる停止・走行禁止は前進にだけ適用します。前進中に最新値が200mm以下になるか測距に失敗すると、両輪を即時停止します。有効な距離が200mmを超えるまで前進は受け付けません。片輪の直接操作でも正転にはこの判定を適用します。
@@ -269,11 +273,15 @@ gyro 30
 
 実機では補正前のX軸が約+1.2度/秒に偏っていました。補正後は0付近で正負に揺れる状態になり、静止時の偏りが減ることを確認しました。手で左右に回すとX軸の値が正負に反転しました。補正は角速度の偏りを減らすもので、絶対方位や旋回角を求める処理はまだありません。
 
-### UART Heartbeat通信監視
+### UART Heartbeat通信監視とモータ安全停止
 
-PCとPicoの間の通信状態を監視するため、UART Heartbeat機能を実装しました。
+PCとPico Wの通信状態を監視するため、UART Heartbeat機能を実装しました。
 
-PCから100ms周期でHeartbeatを送信し、Pico側で受信間隔を監視します。一定期間Heartbeatを受信しなかった場合は、通信タイムアウトとして検出します。
+PCから100ms周期でHeartbeatを送信し、Pico W側では50ms周期のタスクで通信状態を監視します。
+
+Heartbeatが一定時間届かなくなるとタイムアウトを検出し、モータの走行状態を解除して左右のPWMデューティ比を0に設定します。
+
+また、Heartbeat未接続時・タイムアウト中は新しい走行指令を拒否します。
 
 #### 通信仕様
 
@@ -281,16 +289,37 @@ PCから100ms周期でHeartbeatを送信し、Pico側で受信間隔を監視し
 |---|---|
 | 通信インターフェース | UART0 |
 | 通信速度 | 115200bps / 8N1 |
-| Heartbeatデータ | `0x02`（1バイト、ASCII STX） |
+| Heartbeatデータ | `0x02`（ASCII STX、1バイト） |
 | PC送信周期 | 100ms |
 | Pico監視周期 | 50ms |
-| タイムアウト設定 | 500ms |
+| タイムアウト設定 | 約500ms |
 | タイムアウト判定 | 11監視周期 |
-| タイムアウト通知 | `heartbeat: timeout` |
+| 通信状態 | DISCONNECTED / CONNECTED / TIMEOUT |
+| 通信異常時 | 両輪の停止処理、走行指令拒否 |
+| 通信復帰時 | 新しい走行指令を受け付ける。以前の走行は自動再開しない |
 
-Heartbeatは通常のUARTコマンドとは異なり、専用制御バイト `0x02` で通知します。
+11周期は550ms相当ですが、Heartbeat受信と監視周期の位相差により、最後の受信からの判定時間は一定ではありません。
 
-`console_input_char()` が `0x02` を受信すると、`heartbeat_received()` を呼び出して通信状態を更新します。この場合、受信文字のエコーバックやコマンドプロンプトは出力しません。
+#### UART Heartbeatの受信処理
+
+Heartbeatは通常のUARTコマンドとは区別して処理します。
+
+```c
+#define HEARTBEAT_CHAR 0x02U
+```
+
+`console_input_char()` では、Heartbeat専用バイトを検出した場合、次の処理を実行します。
+
+```c
+if(ch == HEARTBEAT_CHAR){
+    heartbeat_received();
+    return;
+}
+```
+
+Heartbeat受信時には、通信状態を `HEARTBEAT_CONNECTED` に設定し、経過時間カウンタをリセットします。
+
+Heartbeatはエコーバックせず、通常のコマンド解析にも渡しません。
 
 #### Heartbeat状態遷移
 
@@ -304,40 +333,81 @@ DISCONNECTED
     v
 CONNECTED
     |
-    | Heartbeat受信が途絶える
+    | 一定時間Heartbeat未受信
     v
 TIMEOUT
+    |
+    | モータ停止
+    | 新しい走行指令を拒否
     |
     | Heartbeat再受信
     v
 CONNECTED
+    |
+    | 新しい走行指令がなければ停止維持
+    v
+走行指令待ち
 ```
 
-通信状態は以下の3種類です。
+タイムアウトは、通信状態がCONNECTEDからTIMEOUTへ遷移したときに検出します。
 
-| 状態 | 意味 |
-|---|---|
-| `HEARTBEAT_DISCONNECTED` | 起動後、まだHeartbeatを受信していない |
-| `HEARTBEAT_CONNECTED` | Heartbeatを受信し、監視中 |
-| `HEARTBEAT_TIMEOUT` | Heartbeatの受信が一定時間途絶えた |
+同じタイムアウトについて通知を繰り返さず、Heartbeatを再受信するとCONNECTEDへ戻ります。
 
-タイムアウト検出時はUARTへ通知し、再受信するまで同じタイムアウトを繰り返し通知しません。
+#### モータ安全停止との連携
 
-#### Pythonによる動作テスト
+Heartbeatタイムアウト時には、次の停止関数を呼び出します。
 
-テストプログラムは `tests/python/heartbeat.py` です。
+```c
+task_motor_stop_drive();
+```
 
-Pythonの`pyserial`を使用し、100ms周期で1バイトのHeartbeatを送信します。
+内部では、走行時間管理と障害物回避状態をリセットし、左右モータを停止します。
+
+モータ停止処理では、左右の現在デューティ比と目標デューティ比を0にします。
+
+```c
+static void stop_locked(void)
+{
+    current[0] = current[1] = target[0] = target[1] = 0;
+    apply_wheel(0U, 0);
+    apply_wheel(1U, 0);
+}
+```
+
+現在値だけでなく目標値も0にすることで、周期的なランプ制御による意図しない再加速を防ぎます。
+
+さらに、UARTコマンドの `cmd_drive()` と `cmd_motor()` では、走行開始前にHeartbeat状態を確認します。
+
+```c
+if(heartbeat_is_connected() == FALSE){
+    uart_tx_send("drive: heartbeat disconnected\r\n");
+    return;
+}
+```
+
+停止コマンドはHeartbeat状態に関係なく受け付けます。
+
+50ms周期のモータ制御タスクでもHeartbeat状態を確認し、通信異常時には障害物回避処理を実行せず、停止処理を行います。
+
+通信が復帰しても以前の走行指令は復元されず、新しい走行指令を受けるまで停止状態を維持します。
+
+#### PythonによるHeartbeat試験
+
+Pythonの `pyserial` を使用し、PCからHeartbeatを送信します。
 
 ```python
 ser.write(b"\x02")
 ```
 
-テストでは5秒ごとにHeartbeatの送信と停止を切り替えます。
+送信周期は100msです。
 
-- **送信中**：Heartbeatを継続受信し、タイムアウトしない
-- **停止中**：一定時間経過後、タイムアウトを通知する
-- **再開後**：再びCONNECTEDへ遷移し、監視を継続する
+```python
+HEARTBEAT_INTERVAL = 0.1
+```
+
+送信停止・再開試験では、一定時間Heartbeatを送信した後、送信を停止してタイムアウトを確認しました。
+
+また、連続送信版を使用して、Heartbeat受信中のUART走行コマンドの動作を確認しました。
 
 実行例：
 
@@ -347,11 +417,13 @@ python3 -m pip install pyserial
 python3 heartbeat.py
 ```
 
-UARTデバイス名は実際の環境に合わせて設定します。ほかのシリアルターミナルが同じポートを使用している場合は、先に終了してください。
+シリアルポートは実際の環境に合わせて設定します。
+
+同じUARTポートを複数のプログラムから同時に開かないよう注意してください。
 
 #### タイムアウト時間の実測
 
-2026年11月23日、PC側でHeartbeat送信を停止してから、Picoのタイムアウト通知を受信するまでの時間を測定しました。
+2026年11月23日に、PCでHeartbeat送信を停止してからPicoのタイムアウト通知を受信するまでを測定しました。
 
 | 測定回 | 検出時間 |
 |---|---:|
@@ -361,21 +433,85 @@ UARTデバイス名は実際の環境に合わせて設定します。ほかの�
 | 4回目 | 500.3ms |
 | **平均** | **493.4ms** |
 
-4回の測定では、送信停止後おおむね500ms前後でタイムアウト通知を受信できました。
+この値はPC側で観測した時間であり、Pico内部の厳密なタイムアウト判定時間ではありません。
 
-ただし、この数値はPCで送信停止を決定した時刻から、UARTで通知を受信した時刻までの経過時間です。Pico内部で最後のHeartbeatを受信してからの厳密なタイムアウト時間ではありません。
+#### Heartbeat・モータ停止の実機テスト
 
-監視周期の位相、UART伝送時間、タスクスケジューリングなどによって測定値は変動します。
+2026年11月29日に、UARTログとモータ内部状態を使って通信断時の停止処理を検証しました。
 
-#### 今後の課題
+| テスト項目 | 結果 |
+|---|---|
+| Heartbeat未接続時の走行指令拒否 | PASS |
+| Heartbeat受信中の走行指令許可 | PASS |
+| Heartbeat停止によるタイムアウト検出 | PASS |
+| タイムアウト後の走行指令拒否 | PASS |
+| タイムアウト時の内部モータ状態リセット | PASS |
+| Heartbeat再開後の新規走行指令許可 | PASS |
+| 通信復帰後の自動再始動防止 | PASS |
+| PWM出力波形による停止確認 | 未実施 |
+| Heartbeatによる実モータ停止確認 | 未実施 |
 
-現在、Heartbeatは通信状態の監視とタイムアウト通知までを実装しています。
+**テスト1：Heartbeat未接続時**
 
-通信断時のモータ停止機能はまだ接続していません。
+```text
+> drive forward 50
+drive: heartbeat disconnected
+```
 
-今後は、通信断を検出した場合にモータを即時停止し、Heartbeatが再開しても新しい走行指令を受信するまでは停止状態を維持する仕組みを追加します。
+**テスト2：Heartbeat受信中**
 
-また、将来バイナリ通信を導入する場合は、通常データ中の`0x02`をHeartbeatと誤認しないように通信プロトコルを整理する必要があります。
+```text
+> drive forward 50
+drive: forward 50%
+
+> status
+Motor Left : current=50 target=50
+Motor Right: current=50 target=50
+```
+
+**テスト3：Heartbeatタイムアウト後**
+
+```text
+heartbeat: timeout
+
+> drive forward 50
+drive: heartbeat disconnected
+
+> status
+Motor Left : current=0 target=0
+Motor Right: current=0 target=0
+```
+
+**テスト4：Heartbeat通信再開後**
+
+新しい走行指令は送信せず、`status` を実行しました。
+
+```text
+> status
+Motor Left : current=0 target=0
+Motor Right: current=0 target=0
+```
+
+通信復帰後も、左右モータの現在値と目標値が0のまま維持されていることを確認しました。
+
+#### 現在の検証範囲と今後の課題
+
+UARTによる通信監視、走行指令の許可・拒否、タイムアウト時の内部状態リセット、通信復帰後の停止維持は実機で確認済みです。
+
+ただし、PWM信号の実測、およびHeartbeat通信断による実モータ停止の確認は未実施です。
+
+今後は以下を検証します。
+
+- PWM出力の停止確認
+- 車輪を浮かせた状態での通信断停止試験
+- 床上走行時の停止距離
+- モータ制御APIからの意図しない再駆動の防止
+- Wi-Fi通信へのHeartbeat機能の展開
+- 通信復帰後の明示的な走行再許可の必要性
+
+Heartbeatは通信相手からの定期的な信号を監視する仕組みであり、すべてのハードウェア異常やソフトウェア障害を検出するものではありません。
+
+また、PWMを0にしても車体は慣性で動く可能性があります。実際のロボットの安全性は、ハードウェアを含めた別途の検証が必要です。
 
 ## ソフトウェア構成
 
@@ -397,7 +533,8 @@ UARTデバイス名は実際の環境に合わせて設定します。ほかの�
 | `kernel/cyclic.c` | 周期イベントの管理 |
 | `user/heartbeat.c` / `user/heartbeat.h` | Heartbeat状態管理と50ms周期の通信監視 |
 | `user/console.c` | UARTコンソール入力、CR/LF処理、Heartbeat制御バイトの受信 |
-| `tests/python/heartbeat.py` | Heartbeatの周期送信・停止・再開とタイムアウト時間の測定 |
+| `tests/python/heartbeat.py` | Heartbeatの周期信・停止・再開とタイムアウト時間の測定 |
+| `tests/python/heartbeat_connect.py` | Heartbeatの周期送信 |
 
 アプリケーションで起動するタスクは、UART受信・UART送信・LED・距離測定・モーター制御・Heartbeat監視の6つです。走行指令はUART受信タスクで目標値を設定し、モーター制御タスクでPWMを段階的に変更します。波形の生成はRP2040のPWMハードウェアが継続して行います。
 
@@ -467,11 +604,10 @@ make test-cyclic test-mutex test-motor test-range
 - 床上での停止距離と旋回量の確認
 - 左右の走行差の調整
 - 距離センサーを使った障害物回避
-- Heartbeatタイムアウト時のモータ安全停止
-- Heartbeat未受信時の走行禁止
 - 通信復帰後の走行再開条件の整備
 - Pico WでのWi-Fi通信機能
 - ブラウザからの走行操作と通信監視
+- HeartbeatによるPWM出力停止と実モーター停止の検証
 
 ## ライセンスと原典
 

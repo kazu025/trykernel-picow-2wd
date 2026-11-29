@@ -209,10 +209,17 @@ static void cmd_help(int argc, char *argv[])
 static void cmd_status(int argc, char *argv[])
 {
     UW overflow_count;
+    INT current_left;
+    INT target_left;
+    INT current_right;
+    INT target_right;
     (void)argc;
     (void)argv;
     overflow_count = uart_tx_get_overflow_count();
-    uart_tx_send("TryKernel 2WD status: running\r\n");
+
+    motor_get_state(&current_left, &target_left,
+                    &current_right, &target_right);
+
     uart_tx_printf("LED mode: %s\r\n", led_task_mode_name());
     uart_tx_printf("UART TX queue: %s\r\n", overflow_count != 0U ? "overflow detected" : "OK");
     uart_tx_printf("UART TX overflow count: %u\r\n", (UINT)overflow_count);
@@ -220,8 +227,12 @@ static void cmd_status(int argc, char *argv[])
     uart_tx_printf("UART RX HW overrun count: %u\r\n", (UINT)uart_rx_hw_overrun_count());
     uart_tx_printf("UART RX IRQ count: %u\r\n", (UINT)uart_rx_irq_count_get());
     uart_tx_printf("UART RX timeout IRQ count: %u\r\n", (UINT)uart_rt_irq_count_get());
+    uart_tx_printf("Motor Left : current=%d target=%d\r\n",
+        current_left, target_left);
+        uart_tx_printf("Motor Right: current=%d target=%d\r\n",
+            current_right, target_right);
+            uart_tx_send("TryKernel 2WD status: running\r\n");
 }
-
 /**
  * @brief コマンド引数を空白区切りでUARTへ送り返す。
  * @param[in] argc コマンド名を含む引数の数。

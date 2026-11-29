@@ -300,3 +300,25 @@ void motor_drive_avoidance_left(UB duty)
 {
     motor_drive_left(duty);
 }
+
+/**
+ * @brief 左右モータの現在値と目標値を取得する。
+ * @param[out] current_left  左モータ現在値
+ * @param[out] target_left   左モータ目標値
+ * @param[out] current_right 右モータ現在値
+ * @param[out] target_right  右モータ目標値
+ */
+void motor_get_state(INT *current_left, INT *target_left,
+                     INT *current_right, INT *target_right)
+{
+    UINT intsts;
+
+    DI(intsts);
+
+    *current_left  = current[0];
+    *target_left   = target[0];
+    *current_right = current[1];
+    *target_right  = target[1];
+
+    EI(intsts);
+}

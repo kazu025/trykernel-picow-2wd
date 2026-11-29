@@ -18,5 +18,6 @@ void motor_drive_avoidance_left(UB duty_percent);
 void motor_drive_right(UB duty_percent);
 BOOL motor_obstacle_blocked(void);
 void motor_obstacle_update(UH distance_mm, BOOL valid);
-
+void motor_get_state(INT *current_left, INT *target_left,
+                     INT *current_right, INT *target_right);
 #endif /* MOTOR_H */
