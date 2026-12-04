@@ -322,3 +322,16 @@ void motor_get_state(INT *current_left, INT *target_left,
 
     EI(intsts);
 }
+/**
+ * @brief 左右モータのPWM比較レジスタ値を取得する。
+ * @param[out] left  左モータの比較値
+ * @param[out] right 右モータの比較値
+ */
+void motor_get_pwm_levels(UH *left, UH *right)
+{
+    UINT intsts;
+    DI(intsts);
+    *left  = pwm_get_level_b(MOTOR_LEFT_PWM_SLICE);
+    *right = pwm_get_level_b(MOTOR_RIGHT_PWM_SLICE);
+    EI(intsts);
+}

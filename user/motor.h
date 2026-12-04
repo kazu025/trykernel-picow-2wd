@@ -20,4 +20,5 @@ BOOL motor_obstacle_blocked(void);
 void motor_obstacle_update(UH distance_mm, BOOL valid);
 void motor_get_state(INT *current_left, INT *target_left,
                      INT *current_right, INT *target_right);
+void motor_get_pwm_levels(UH *left_level, UH *right_level);
 #endif /* MOTOR_H */

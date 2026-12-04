@@ -213,6 +213,9 @@ static void cmd_status(int argc, char *argv[])
     INT target_left;
     INT current_right;
     INT target_right;
+    UH pwm_left;
+    UH pwm_right;
+
     (void)argc;
     (void)argv;
     overflow_count = uart_tx_get_overflow_count();
@@ -229,9 +232,13 @@ static void cmd_status(int argc, char *argv[])
     uart_tx_printf("UART RX timeout IRQ count: %u\r\n", (UINT)uart_rt_irq_count_get());
     uart_tx_printf("Motor Left : current=%d target=%d\r\n",
         current_left, target_left);
-        uart_tx_printf("Motor Right: current=%d target=%d\r\n",
-            current_right, target_right);
-            uart_tx_send("TryKernel 2WD status: running\r\n");
+    uart_tx_printf("Motor Right: current=%d target=%d\r\n",
+        current_right, target_right);
+    uart_tx_send("TryKernel 2WD status: running\r\n");
+
+    motor_get_pwm_levels(&pwm_left, &pwm_right);
+    uart_tx_printf("PWM Left  B : %u\r\n", (UINT)pwm_left);
+    uart_tx_printf("PWM Right B : %u\r\n", (UINT)pwm_right);
 }
 /**
  * @brief コマンド引数を空白区切りでUARTへ送り返す。

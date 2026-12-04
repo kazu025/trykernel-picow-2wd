@@ -201,7 +201,7 @@ s
 | `v 30` | 短縮走行用のPWMデューティ比を設定（0〜100） |
 | `f` / `b` / `r` / `l` | 設定済みデューティ比で前進・後退・右旋回・左旋回 |
 | `s` | 両輪を即時停止し、回避動作を解除 |
-| `status` | LED、UART統計、左右モータの現在・目標デューティ比を表示 |
+| `status` | LED、UART統計、左右モータの現在値・目標値、PWM比較レジスタ値を表示 |
 | `echo hello` | 引数を表示 |
 | `print` | 出力テスト |
 | `led on` / `led off` / `led blink` | 外付けLED操作 |
@@ -493,6 +493,49 @@ Motor Right: current=0 target=0
 ```
 
 通信復帰後も、左右モータの現在値と目標値が0のまま維持されていることを確認しました。
+
+
+#### PWM比較レジスタの実機検証（2026年12月4日）
+
+Heartbeat通信断時にPWMの比較値が0になることを、
+RP2040のPWM_CCレジスタを読み出して確認しました。
+
+PWM比較値の取得には以下の関数を使用します。
+
+- `pwm_get_level_b()`：PWM_CCのBチャネル比較値を取得
+- `motor_get_pwm_levels()`：左右モータのPWM比較値を取得
+- `cmd_status()`：取得した値をUARTへ表示
+
+| テスト条件 | 左PWM | 右PWM | 結果 |
+|---|---:|---:|---|
+| Heartbeat未接続 | 0 | 0 | PASS |
+| Heartbeat受信中・50%指令 | 3124 | 3124 | PASS |
+| Heartbeatタイムアウト後 | 0 | 0 | PASS |
+| Heartbeat再開後・新規走行指令なし | 0 | 0 | PASS |
+
+タイムアウト前：
+
+```text
+Motor Left : current=50 target=50
+Motor Right: current=50 target=50
+PWM Left  B : 3124
+PWM Right B : 3124
+```
+
+タイムアウト後：
+
+```text
+Motor Left : current=0 target=0
+Motor Right: current=0 target=0
+PWM Left  B : 0
+PWM Right B : 0
+```
+
+通信復帰後も、PWM比較値が左右とも0を維持することを確認しました。
+
+今回の検証はモータ電源を外した状態で実施しています。
+PWM出力波形および実モータの停止動作は未確認です。
+
 
 #### 現在の検証範囲と今後の課題
 

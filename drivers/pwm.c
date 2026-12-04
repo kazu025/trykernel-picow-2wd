@@ -81,3 +81,17 @@ void pwm_set_level_b(unsigned int slice, UH level)
     cc &= 0x0000FFFFU;
     out_w(PWM_CC(slice), cc | PWM_CC_B(level));
 }
+/**
+ * @brief 指定したPWMスライスのBチャネルの比較値を取得する。
+ *
+ * @param [in] slice PWMスライス番号（0～7）。範囲外なら何もせずに戻る。
+ * @return Bチャネルの比較値。無効なスライスは0を返す。
+ */
+UH pwm_get_level_b(unsigned int slice)
+{
+    UW cc;
+
+    if(slice >= PWM_SLICE_COUNT) return 0U;
+    cc = in_w(PWM_CC(slice));
+    return (UH)((cc >> 16) & 0x0000FFFFU);
+}
