@@ -7,7 +7,13 @@ TryKernelに追加してきた同期・通信・周期イベントなどの機�
 
 ## 元のプロジェクトと今回の構成
 
-本プロジェクトは、TryKernel RP2040 2WDのPico W向け派生版です。UARTによるHeartbeat通信監視と、通信タイムアウト時のモータ停止制御を追加しました。UARTによる走行指令の許可・拒否およびモータ内部状態の停止維持は実機確認済みです。Wi-Fi操作とHeartbeat停止時の実モータ動作検証は今後の課題です。
+本プロジェクトは、[TryKernel RP2040 2WD](https://github.com/kazu025/trykernel-rp2040-2wd)のPico W向け派生版です。
+UARTによるHeartbeat通信監視と、通信タイムアウト時のモータ停止制御を実装しました。
+
+2026年12月6日には、車輪を浮かせた状態で通信断による左右モータの停止と、
+通信復帰後に自動再始動しないことを実機確認しました。
+
+Wi-Fi操作および床上走行時の停止距離評価は今後の課題です。
 
 元の2WD版は、[TryKernel RP2040 Console](https://github.com/kazu025/trykernel-rp2040-console)を元にしています。
 元のプロジェクトでは、RTOS機能の拡張に加え、温度センサー、MPU6050、電力モニター、LCD、SPI Flashなどを使った実験を行っていました。
@@ -449,7 +455,7 @@ python3 heartbeat.py
 | Heartbeat再開後の新規走行指令許可 | PASS |
 | 通信復帰後の自動再始動防止 | PASS |
 | PWM出力波形による停止確認 | 未実施 |
-| Heartbeatによる実モータ停止確認 | 未実施 |
+| Heartbeatによる実モータ停止確認 | PASS（2026年12月6日） |
 
 **テスト1：Heartbeat未接続時**
 
@@ -495,6 +501,49 @@ Motor Right: current=0 target=0
 通信復帰後も、左右モータの現在値と目標値が0のまま維持されていることを確認しました。
 
 
+#### Heartbeat通信断による実モータ停止試験（2026年12月6日）
+
+車輪を浮かせた状態で、Heartbeat通信断による実モータの
+停止動作を確認しました。
+
+| 試験項目 | 結果 |
+|---|---|
+| Heartbeat受信中、PWM40%で左右の車輪が回転 | PASS |
+| Heartbeat停止によるタイムアウト検出 | PASS |
+| 左右モータの現在値・目標値が40から0へ変化 | PASS |
+| 左右PWM比較値が2499から0へ変化 | PASS |
+| タイムアウト時に左右の実モータが停止 | PASS |
+| Heartbeat再開後も自動再始動しない | PASS |
+
+通信中：
+
+```text
+Motor Left : current=40 target=40
+Motor Right: current=40 target=40
+PWM Left  B : 2499
+PWM Right B : 2499
+```
+
+通信断後：
+
+```text
+heartbeat: timeout
+Motor Left : current=0 target=0
+Motor Right: current=0 target=0
+PWM Left  B : 0
+PWM Right B : 0
+```
+
+通信復帰後も、新しい走行指令を送信しなければ
+左右の車輪は停止したままでした。
+
+本試験では、車輪を浮かせた状態で通信断時の停止と
+通信復帰後の自動再始動防止を確認しました。
+
+床上走行時の停止距離、停止応答時間、通信異常時の
+信頼性評価は未実施です。
+
+
 #### PWM比較レジスタの実機検証（2026年12月4日）
 
 Heartbeat通信断時にPWMの比較値が0になることを、
@@ -533,24 +582,24 @@ PWM Right B : 0
 
 通信復帰後も、PWM比較値が左右とも0を維持することを確認しました。
 
-今回の検証はモータ電源を外した状態で実施しています。
-PWM出力波形および実モータの停止動作は未確認です。
-
+2026年12月4日の検証はモータ電源を外した状態で実施しました。
+その後、12月6日に車輪を浮かせて実モータの停止を確認しています。
+PWM出力波形の直接測定は未実施です。
 
 #### 現在の検証範囲と今後の課題
 
-UARTによる通信監視、走行指令の許可・拒否、タイムアウト時の内部状態リセット、通信復帰後の停止維持は実機で確認済みです。
+UARTによる通信監視、走行指令の許可・拒否、内部状態のリセット、
+PWM比較レジスタの0設定、およびHeartbeat通信断による左右実モータの停止を確認済みです。
 
-ただし、PWM信号の実測、およびHeartbeat通信断による実モータ停止の確認は未実施です。
+ただし、PWM出力波形の実測、床上走行時の停止距離、
+通信断から車輪停止までの応答時間および異常条件での信頼性評価は未実施です。
 
 今後は以下を検証します。
 
 - PWM出力の停止確認
-- 車輪を浮かせた状態での通信断停止試験
 - 床上走行時の停止距離
 - モータ制御APIからの意図しない再駆動の防止
 - Wi-Fi通信へのHeartbeat機能の展開
-- 通信復帰後の明示的な走行再許可の必要性
 
 Heartbeatは通信相手からの定期的な信号を監視する仕組みであり、すべてのハードウェア異常やソフトウェア障害を検出するものではありません。
 
@@ -576,7 +625,7 @@ Heartbeatは通信相手からの定期的な信号を監視する仕組みで�
 | `kernel/cyclic.c` | 周期イベントの管理 |
 | `user/heartbeat.c` / `user/heartbeat.h` | Heartbeat状態管理と50ms周期の通信監視 |
 | `user/console.c` | UARTコンソール入力、CR/LF処理、Heartbeat制御バイトの受信 |
-| `tests/python/heartbeat.py` | Heartbeatの周期信・停止・再開とタイムアウト時間の測定 |
+| `tests/python/heartbeat.py` | Heartbeatの周期送信・停止・再開とタイムアウト時間の測定 |
 | `tests/python/heartbeat_connect.py` | Heartbeatの周期送信 |
 
 アプリケーションで起動するタスクは、UART受信・UART送信・LED・距離測定・モーター制御・Heartbeat監視の6つです。走行指令はUART受信タスクで目標値を設定し、モーター制御タスクでPWMを段階的に変更します。波形の生成はRP2040のPWMハードウェアが継続して行います。
@@ -633,7 +682,7 @@ make test-cyclic test-mutex test-motor test-range
 
 ## 実機で確認したことと未確認のこと
 
-- 車輪を浮かせた状態で、`drive forward`の加速と`drive stop`の減速を確認
+- 車輪を浮かせた状態で、`drive forward`の加速と`drive stop`による即時停止を確認
 - 測距値200mm以下で、加減速をキャンセルしてPWMが即時に0になることを確認
 - VL53L1Xの距離に応じた表示と、5点移動平均の更新を確認
 - ジャイロのWHO_AM_I=0x70、ゼロ点補正、手で左右に回したときのX軸の符号反転を確認
@@ -650,7 +699,8 @@ make test-cyclic test-mutex test-motor test-range
 - 通信復帰後の走行再開条件の整備
 - Pico WでのWi-Fi通信機能
 - ブラウザからの走行操作と通信監視
-- HeartbeatによるPWM出力停止と実モーター停止の検証
+- Heartbeat通信断から実モータ停止までの応答時間測定
+- 床上走行時の停止距離と安全性の確認
 
 ## ライセンスと原典
 
